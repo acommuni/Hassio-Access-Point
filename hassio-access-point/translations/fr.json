@@ -68,6 +68,18 @@
 			"name": "Autoriser l'accès internet",
 			"description": "Autoriser ou non l'accès internet au appreils connectés."
 		},
+		"check_interval": {
+			"name": "Intervalle de vérification du WAN",
+			"description": "Nombre de secondes entre les vérifications du WAN et du routage Internet. Valeur par défaut : 15."
+		},
+		"recovery_interval": {
+			"name": "Intervalle de récupération du WAN",
+			"description": "Nombre minimal de secondes entre les tentatives de renouvellement DHCP. Valeur par défaut : 300."
+		},
+		"status_interval": {
+			"name": "Intervalle des logs de statut",
+			"description": "Nombre de secondes entre les messages périodiques de statut Internet. Valeur par défaut : 300."
+		},
 		"client_dns_override": {
 			"name": "Client DNS",
 			"description": "Liste d'adresses IP de serveur DNS à utiliser. Si vide, utilisera les serveurs DNS par défaut de Home Assisstant."

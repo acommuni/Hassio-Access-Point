@@ -7,9 +7,38 @@
 
 INTERFACE=$(bashio::config "interface")
 
-# Fork-specific settings, overridable through the container environment.
-CHECK_INTERVAL="${CHECK_INTERVAL:-15}"
-RECOVERY_INTERVAL="${RECOVERY_INTERVAL:-300}"
+# Add-on options with environment overrides and fallback defaults.
+CHECK_INTERVAL_SOURCE="environment"
+if [ -z "${CHECK_INTERVAL:-}" ]; then
+    CHECK_INTERVAL="$(bashio::config 'check_interval')"
+    CHECK_INTERVAL_SOURCE="HA option"
+fi
+if [ -z "$CHECK_INTERVAL" ]; then
+    CHECK_INTERVAL="15"
+    CHECK_INTERVAL_SOURCE="default"
+fi
+
+RECOVERY_INTERVAL_SOURCE="environment"
+if [ -z "${RECOVERY_INTERVAL:-}" ]; then
+    RECOVERY_INTERVAL="$(bashio::config 'recovery_interval')"
+    RECOVERY_INTERVAL_SOURCE="HA option"
+fi
+if [ -z "$RECOVERY_INTERVAL" ]; then
+    RECOVERY_INTERVAL="300"
+    RECOVERY_INTERVAL_SOURCE="default"
+fi
+
+STATUS_INTERVAL_SOURCE="environment"
+if [ -z "${STATUS_INTERVAL:-}" ]; then
+    STATUS_INTERVAL="$(bashio::config 'status_interval')"
+    STATUS_INTERVAL_SOURCE="HA option"
+fi
+if [ -z "$STATUS_INTERVAL" ]; then
+    STATUS_INTERVAL="300"
+    STATUS_INTERVAL_SOURCE="default"
+fi
+
+# Additional fork-specific settings, overridable through the container environment.
 RULE_COMMENT="${RULE_COMMENT:-ap-addon-inet-watchdog}"
 WAN_CACHE="${WAN_CACHE:-/data/wan-interface}"
 
@@ -143,34 +172,57 @@ add_nat() {
     iptables-nft -t nat -C POSTROUTING -o "$wan" -j MASQUERADE \
         -m comment --comment "$RULE_COMMENT" 2>/dev/null || \
     iptables-nft -t nat -A POSTROUTING -o "$wan" -j MASQUERADE \
-        -m comment --comment "$RULE_COMMENT" 2>/dev/null || return 1
+        -m comment --comment "$RULE_COMMENT" 2>/dev/null || {
+        bashio::log.warning "Unable to configure MASQUERADE on WAN $wan"
+        return 1
+    }
 
     iptables-nft -C FORWARD -i "$INTERFACE" -o "$wan" -j ACCEPT \
         -m comment --comment "$RULE_COMMENT" 2>/dev/null || \
     iptables-nft -A FORWARD -i "$INTERFACE" -o "$wan" -j ACCEPT \
-        -m comment --comment "$RULE_COMMENT" 2>/dev/null || return 1
+        -m comment --comment "$RULE_COMMENT" 2>/dev/null || {
+        bashio::log.warning "Unable to allow forwarding from $INTERFACE to WAN $wan"
+        return 1
+    }
 
     iptables-nft -C FORWARD -i "$wan" -o "$INTERFACE" \
         -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT \
         -m comment --comment "$RULE_COMMENT" 2>/dev/null || \
     iptables-nft -A FORWARD -i "$wan" -o "$INTERFACE" \
         -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT \
-        -m comment --comment "$RULE_COMMENT" 2>/dev/null || return 1
+        -m comment --comment "$RULE_COMMENT" 2>/dev/null || {
+        bashio::log.warning "Unable to allow return forwarding from WAN $wan to $INTERFACE"
+        return 1
+    }
 }
 
 recover_wan() {
     local wan="$1"
+    local disconnect_status=0
+    local connect_status=0
 
     is_usable_wan_interface "$wan" || return 0
 
     bashio::log.warning "No default route; trying to renew the automatically discovered WAN on $wan"
 
     # NetworkManager renews DHCP. The AP interface is excluded by is_usable_wan_interface.
-    nmcli --wait 10 device disconnect "$wan" >/dev/null 2>&1 || true
-    nmcli --wait 10 device connect "$wan" >/dev/null 2>&1 || true
+    nmcli --wait 10 device disconnect "$wan" >/dev/null 2>&1 || disconnect_status=$?
+    nmcli --wait 10 device connect "$wan" >/dev/null 2>&1 || connect_status=$?
+
+    if [ "$disconnect_status" -eq 0 ] && [ "$connect_status" -eq 0 ]; then
+        bashio::log.info "DHCP renewal commands completed on WAN $wan; waiting for the default route"
+    else
+        bashio::log.warning "DHCP renewal failed on WAN $wan (disconnect status $disconnect_status, connect status $connect_status)"
+    fi
+
+    return 0
 }
 
 main() {
+    bashio::log.info "Internet watchdog configuration: check_interval=${CHECK_INTERVAL}s (source: ${CHECK_INTERVAL_SOURCE})"
+    bashio::log.info "Internet watchdog configuration: recovery_interval=${RECOVERY_INTERVAL}s (source: ${RECOVERY_INTERVAL_SOURCE})"
+    bashio::log.info "Internet watchdog configuration: status_interval=${STATUS_INTERVAL}s (source: ${STATUS_INTERVAL_SOURCE})"
+
     if ! bashio::config.true "client_internet_access"; then
         local disabled_wan=""
         local cached_wan=""
@@ -196,6 +248,7 @@ main() {
     local recovery_wan=""
     local cached_wan=""
     local last_recovery=0
+    local last_status=0
     local now=0
     local warned_no_wan=false
 
@@ -253,6 +306,15 @@ main() {
                 bashio::log.warning "No unambiguous WAN interface detected yet; keeping the AP active and retrying automatically"
                 warned_no_wan=true
             fi
+        fi
+
+        if [ $((now - last_status)) -ge "$STATUS_INTERVAL" ]; then
+            if [ -n "$active_wan" ]; then
+                bashio::log.info "Status: Internet routing active via WAN $active_wan; AP interface $INTERFACE was not modified"
+            else
+                bashio::log.info "Status: Internet routing inactive; AP interface $INTERFACE was not modified"
+            fi
+            last_status="$now"
         fi
 
         sleep "$CHECK_INTERVAL"

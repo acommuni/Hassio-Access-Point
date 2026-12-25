@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.4.8] - 2026-12-25
+
+### Added
+- Process status logs, detailed WAN recovery errors, and periodic Internet status messages
+- Configurable WAN check, recovery, and status log intervals in the add-on options
+- Startup logging of effective intervals and their sources (environment, HA option, or default)
+
 ## [0.5.4.7] - 2026-12-24
 
 ### Added

@@ -223,7 +223,11 @@ fi
 # Start dnsmasq if DHCP is enabled in config
 if $(bashio::config.true "dhcp"); then
     logger "## Starting dnsmasq daemon" 1
-    dnsmasq -C /dnsmasq.conf
+    if dnsmasq -C /dnsmasq.conf; then
+        bashio::log.info "dnsmasq started for DHCP on $INTERFACE"
+    else
+        bashio::log.error "dnsmasq failed to start; DHCP will be unavailable on $INTERFACE"
+    fi
 fi
 
 logger "## Starting hostapd daemon" 1
@@ -234,19 +238,34 @@ else
     hostapd /hostapd.conf &
 fi
 HOSTAPD_PID=$!
+bashio::log.info "hostapd launched on $INTERFACE (PID $HOSTAPD_PID)"
 
 WATCHDOG_PID=""
 if bashio::config.true "client_internet_access"; then
     logger "## Starting Internet watchdog" 1
     "$INTERNET_WATCHDOG" &
     WATCHDOG_PID=$!
+    bashio::log.info "Internet watchdog launched (PID $WATCHDOG_PID)"
 else
     # Remove legacy Internet rules without affecting local AP traffic
     "$INTERNET_WATCHDOG"
 fi
 
+EXITED_PID=""
 if [ -n "$WATCHDOG_PID" ]; then
-    wait -n "$HOSTAPD_PID" "$WATCHDOG_PID"
+    wait -n -p EXITED_PID "$HOSTAPD_PID" "$WATCHDOG_PID"
+    EXIT_STATUS=$?
+    if [ "$EXITED_PID" = "$HOSTAPD_PID" ]; then
+        bashio::log.error "hostapd stopped with status $EXIT_STATUS; add-on will exit"
+    elif [ "$EXITED_PID" = "$WATCHDOG_PID" ]; then
+        bashio::log.error "Internet watchdog stopped with status $EXIT_STATUS; add-on will exit"
+    else
+        bashio::log.error "A supervised process stopped with status $EXIT_STATUS; add-on will exit"
+    fi
 else
     wait "$HOSTAPD_PID"
+    EXIT_STATUS=$?
+    bashio::log.error "hostapd stopped with status $EXIT_STATUS; add-on will exit"
 fi
+
+exit "$EXIT_STATUS"

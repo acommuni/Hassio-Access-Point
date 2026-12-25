@@ -1,6 +1,6 @@
 ---
 name: Hass.io Access Point Watchdog
-version: 0.5.4.7
+version: 0.5.4.8
 slug: hassio-access-point-watchdog
 description: Create a WiFi access point with autonomous Internet recovery, alongside the official add-on
 arch: [armhf, armv7, aarch64, amd64, i386]
@@ -30,6 +30,9 @@ options:
   debug: 0
   hostapd_config_override: []
   client_internet_access: false
+  check_interval: 15
+  recovery_interval: 300
+  status_interval: 300
   client_dns_override: []
   dnsmasq_config_override: []
 schema:
@@ -53,6 +56,9 @@ schema:
   hostapd_config_override:
     - str?
   client_internet_access: bool
+  check_interval: int(5,3600)
+  recovery_interval: int(30,86400)
+  status_interval: int(30,86400)
   client_dns_override:
     - match(^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$)
   dnsmasq_config_override:

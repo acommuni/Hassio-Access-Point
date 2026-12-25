@@ -68,6 +68,18 @@
 			"name": "Enable Internet Access",
 			"description": "Whether to allow internet access for clients"
 		},
+		"check_interval": {
+			"name": "WAN Check Interval",
+			"description": "Seconds between WAN and Internet routing checks. Default: 15."
+		},
+		"recovery_interval": {
+			"name": "WAN Recovery Interval",
+			"description": "Minimum seconds between DHCP renewal attempts. Default: 300."
+		},
+		"status_interval": {
+			"name": "Status Log Interval",
+			"description": "Seconds between periodic Internet status log messages. Default: 300."
+		},
 		"client_dns_override": {
 			"name": "Client DNS ",
 			"description": "A list of DNS server IPs to use. If empty, will use Homeassistant's default DNS servers."
