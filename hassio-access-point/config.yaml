@@ -1,6 +1,6 @@
 ---
 name: Hass.io Access Point Watchdog
-version: 0.5.4.10
+version: 0.5.5.0
 slug: hassio-access-point-watchdog
 description: Create a WiFi access point with autonomous Internet recovery, alongside the official add-on
 arch: [aarch64, amd64]
@@ -33,6 +33,13 @@ options:
   check_interval: 15
   recovery_interval: 300
   status_interval: 300
+  metrics_interval: 30
+  mqtt_enabled: true
+  mqtt_host: ""
+  mqtt_port: 1883
+  mqtt_username: ""
+  mqtt_password: ""
+  mqtt_discovery_prefix: homeassistant
   client_dns_override: []
   dnsmasq_config_override: []
 schema:
@@ -59,6 +66,13 @@ schema:
   check_interval: int(5,3600)
   recovery_interval: int(30,86400)
   status_interval: int(30,86400)
+  metrics_interval: int(5,3600)
+  mqtt_enabled: bool
+  mqtt_host: str
+  mqtt_port: int(1,65535)
+  mqtt_username: str
+  mqtt_password: password
+  mqtt_discovery_prefix: str
   client_dns_override:
     - match(^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$)
   dnsmasq_config_override:

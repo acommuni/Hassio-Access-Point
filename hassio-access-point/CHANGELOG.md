@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.5.5.0] - 2026-12-25
+
+### Added
+- Expose an optional MQTT Discovery device with Internet status, Internet/AP binary sensors, associated Wi-Fi client count, and WAN/AP download/upload rates
+- Auto-detect Supervisor MQTT service credentials like the ebusd add-on, with manual broker overrides and a configurable metrics interval
+- Share watchdog state through an atomic JSON status file, including WAN, failure reason, and heartbeat for stale-status detection
+- Add MQTT availability and expiring sensor states without retaining measurement payloads
+
+### Changed
+- Add `mosquitto-clients` and run telemetry in a separate optional process excluded from AP supervision, so MQTT failures cannot stop the access point
+
+## [0.5.4.11] - 2026-12-25
+
+### Added
+- Verify WAN carrier and active IPv4 HTTPS connectivity instead of trusting the default route alone
+- Require three consecutive connectivity failures by default before changing WAN routes, with environment overrides for the threshold, timeout, and test targets
+- Report the actual failure reason in periodic status messages and avoid NetworkManager resets when the WAN has no carrier
+
+### Fixed
+- Detect a powered-off box or router even when its stale default route and interface remain visible
+- Keep the local AP active during connectivity failures and recreate only the tagged NAT/FORWARD rules after recovery
+
 ## [0.5.4.10] - 2026-12-25
 
 ### Added

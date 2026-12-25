@@ -7,6 +7,7 @@ trap 'status=$?; printf "FATAL: run.sh line %s exited with status %s\n" "$LINENO
 # Fork-specific settings, overridable through the container environment.
 ADDON_NAME="${ADDON_NAME:-Hass.io Access Point Watchdog}"
 INTERNET_WATCHDOG="${INTERNET_WATCHDOG:-/internet-watchdog.sh}"
+TELEMETRY_SCRIPT="${TELEMETRY_SCRIPT:-/ap-telemetry.sh}"
 AP_ISOLATE="${AP_ISOLATE:-0}"
 LOG_TIMESTAMP_FORMAT="${LOG_TIMESTAMP_FORMAT:-%Y-%m-%d %H:%M:%S %Z}"
 
@@ -44,6 +45,10 @@ bashio::log.info "Timestamped logging enabled on Alpine $(cat /etc/alpine-releas
 # SIGTERM-handler this funciton will be executed when the container receives the SIGTERM signal (when stopping)
 term_handler(){
 	logger "Stopping $ADDON_NAME" 0
+	if [ -n "${TELEMETRY_PID:-}" ]; then
+		kill "$TELEMETRY_PID" 2>/dev/null || true
+		wait "$TELEMETRY_PID" 2>/dev/null || true
+	fi
 	if [ -n "${WATCHDOG_PID:-}" ]; then
 		kill "$WATCHDOG_PID" 2>/dev/null || true
 	fi
@@ -72,7 +77,7 @@ logger(){
 CONFIG_PATH=/data/options.json
 
 # Convert legacy integer configs to booleans without triggering errexit.
-declare -r bool_configs=( hide_ssid client_internet_access dhcp )
+declare -r bool_configs=( hide_ssid client_internet_access dhcp mqtt_enabled )
 for i in "${bool_configs[@]}"; do
     config_value=$(bashio::config "$i")
     case "$config_value" in
@@ -285,6 +290,15 @@ fi
 HOSTAPD_PID=$!
 bashio::log.info "hostapd launched on $INTERFACE (PID $HOSTAPD_PID)"
 
+# MQTT telemetry is optional and is deliberately excluded from wait -n:
+# a broker or telemetry failure must never stop hostapd or the local AP.
+TELEMETRY_PID=""
+if bashio::config.true "mqtt_enabled"; then
+    AP_HOSTAPD_PID="$HOSTAPD_PID" "$TELEMETRY_SCRIPT" &
+    TELEMETRY_PID=$!
+    bashio::log.info "MQTT telemetry launched (PID $TELEMETRY_PID)"
+fi
+
 WATCHDOG_PID=""
 if bashio::config.true "client_internet_access"; then
     logger "## Starting Internet watchdog" 1
@@ -317,6 +331,11 @@ else
         EXIT_STATUS=$?
     fi
     bashio::log.error "hostapd stopped with status $EXIT_STATUS; add-on will exit"
+fi
+
+if [ -n "$TELEMETRY_PID" ]; then
+    kill "$TELEMETRY_PID" 2>/dev/null || true
+    wait "$TELEMETRY_PID" 2>/dev/null || true
 fi
 
 exit "$EXIT_STATUS"

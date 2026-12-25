@@ -8,6 +8,8 @@ ENV LANG=C.UTF-8
 RUN apk update && \
     apk add --no-cache \
         iw \
+        curl \
+        mosquitto-clients \
         hostapd \
         networkmanager \
         networkmanager-cli \
@@ -22,6 +24,7 @@ COPY dnsmasq.conf /
 
 COPY run.sh /
 COPY internet-watchdog.sh /
-RUN chmod a+x /run.sh /internet-watchdog.sh
+COPY ap-telemetry.sh /
+RUN chmod a+x /run.sh /internet-watchdog.sh /ap-telemetry.sh
 
 CMD [ "/run.sh" ]

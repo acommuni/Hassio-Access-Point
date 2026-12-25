@@ -44,6 +44,20 @@ fi
 # Additional fork-specific settings, overridable through the container environment.
 RULE_COMMENT="${RULE_COMMENT:-ap-addon-inet-watchdog}"
 WAN_CACHE="${WAN_CACHE:-/data/wan-interface}"
+WATCHDOG_STATUS_FILE="${WATCHDOG_STATUS_FILE:-/data/watchdog-status.json}"
+CONNECTIVITY_FAILURE_THRESHOLD="${CONNECTIVITY_FAILURE_THRESHOLD:-3}"
+CONNECTIVITY_TIMEOUT="${CONNECTIVITY_TIMEOUT:-5}"
+CONNECTIVITY_TARGETS="${CONNECTIVITY_TARGETS:-https://www.gstatic.com/generate_204 https://www.cloudflare.com/cdn-cgi/trace}"
+
+case "$CONNECTIVITY_FAILURE_THRESHOLD" in
+    ''|*[!0-9]*|0) CONNECTIVITY_FAILURE_THRESHOLD=3 ;;
+esac
+case "$CONNECTIVITY_TIMEOUT" in
+    ''|*[!0-9]*|0) CONNECTIVITY_TIMEOUT=5 ;;
+esac
+if [ -z "$CONNECTIVITY_TARGETS" ]; then
+    CONNECTIVITY_TARGETS="https://www.gstatic.com/generate_204 https://www.cloudflare.com/cdn-cgi/trace"
+fi
 
 is_usable_wan_interface() {
     local candidate="$1"
@@ -52,6 +66,63 @@ is_usable_wan_interface() {
     [ "$candidate" != "$INTERFACE" ] || return 1
     [ "$candidate" != "lo" ] || return 1
     ip link show "$candidate" >/dev/null 2>&1
+}
+
+has_wan_carrier() {
+    local candidate="$1"
+    local link_state=""
+
+    is_usable_wan_interface "$candidate" || return 1
+    link_state=$(ip -o link show "$candidate" 2>/dev/null) || return 1
+
+    # A default route can remain stale after the router is powered off.
+    # LOWER_UP and state UP ensure that the link has both carrier and admin state up.
+    [[ "$link_state" == *"state UP"* && "$link_state" == *"LOWER_UP"* && "$link_state" != *"NO-CARRIER"* ]]
+}
+
+internet_connectivity_ok() {
+    local wan="$1"
+    local target=""
+    local -a targets=()
+
+    read -r -a targets <<< "$CONNECTIVITY_TARGETS"
+    for target in "${targets[@]}"; do
+        # Any successful target proves IPv4 DNS, routing, and HTTPS connectivity via this WAN.
+        if curl -fsS --ipv4 --interface "$wan" \
+            --connect-timeout "$CONNECTIVITY_TIMEOUT" \
+            --max-time "$CONNECTIVITY_TIMEOUT" \
+            -o /dev/null "$target" 2>/dev/null; then
+            return 0
+        fi
+    done
+
+    return 1
+}
+
+write_watchdog_status() {
+    local state="$1"
+    local connected="$2"
+    local wan="$3"
+    local reason="$4"
+    local updated="$5"
+    local temporary_file="${WATCHDOG_STATUS_FILE}.tmp"
+
+    # Telemetry is optional: a status write failure must never stop the watchdog.
+    jq -n \
+        --arg state "$state" \
+        --arg connected "$connected" \
+        --arg wan "$wan" \
+        --arg reason "$reason" \
+        --argjson updated "$updated" \
+        '{
+            state: $state,
+            connected: ($connected == "ON"),
+            wan: $wan,
+            reason: $reason,
+            updated: $updated
+        }' > "$temporary_file" 2>/dev/null || return 0
+    mv "$temporary_file" "$WATCHDOG_STATUS_FILE" 2>/dev/null || true
+    return 0
 }
 
 get_default_route_interface() {
@@ -206,14 +277,19 @@ recover_wan() {
 
     is_usable_wan_interface "$wan" || return 0
 
-    bashio::log.warning "No default route; trying to renew the automatically discovered WAN on $wan"
+    if ! has_wan_carrier "$wan"; then
+        bashio::log.warning "WAN $wan has no carrier; waiting for the router or link instead of resetting NetworkManager"
+        return 0
+    fi
+
+    bashio::log.warning "WAN connectivity is down; trying to renew the automatically discovered WAN on $wan"
 
     # NetworkManager renews DHCP. The AP interface is excluded by is_usable_wan_interface.
     nmcli --wait 10 device disconnect "$wan" >/dev/null 2>&1 || disconnect_status=$?
     nmcli --wait 10 device connect "$wan" >/dev/null 2>&1 || connect_status=$?
 
     if [ "$disconnect_status" -eq 0 ] && [ "$connect_status" -eq 0 ]; then
-        bashio::log.info "DHCP renewal commands completed on WAN $wan; waiting for the default route"
+        bashio::log.info "DHCP renewal commands completed on WAN $wan; waiting for Internet connectivity"
     else
         bashio::log.warning "DHCP renewal failed on WAN $wan (disconnect status $disconnect_status, connect status $connect_status)"
     fi
@@ -225,6 +301,8 @@ main() {
     bashio::log.info "Internet watchdog configuration: check_interval=${CHECK_INTERVAL}s (source: ${CHECK_INTERVAL_SOURCE})"
     bashio::log.info "Internet watchdog configuration: recovery_interval=${RECOVERY_INTERVAL}s (source: ${RECOVERY_INTERVAL_SOURCE})"
     bashio::log.info "Internet watchdog configuration: status_interval=${STATUS_INTERVAL}s (source: ${STATUS_INTERVAL_SOURCE})"
+    bashio::log.info "Internet watchdog configuration: connectivity_failure_threshold=${CONNECTIVITY_FAILURE_THRESHOLD}, connectivity_timeout=${CONNECTIVITY_TIMEOUT}s"
+    bashio::log.info "Internet watchdog connectivity targets: $CONNECTIVITY_TARGETS"
 
     if ! bashio::config.true "client_internet_access"; then
         local disabled_wan=""
@@ -241,6 +319,7 @@ main() {
             remove_nat "$cached_wan"
         fi
 
+        write_watchdog_status "disabled" "OFF" "$disabled_wan" "Client Internet access is disabled" "$(date +%s)"
         bashio::log.info "Client Internet access is disabled; Internet rules removed"
         return 0
     fi
@@ -250,49 +329,103 @@ main() {
     local detected_wan=""
     local recovery_wan=""
     local cached_wan=""
+    local failure_reason=""
+    local last_failure_reason=""
     local last_recovery=0
     local last_status=0
     local now=0
+    local connectivity_failures=0
+    local wan_healthy=false
+    local degraded=false
+    local internet_down=false
     local warned_no_wan=false
+    local status_state="unknown"
+    local status_connected="OFF"
+    local status_wan=""
+    local status_reason=""
 
     bashio::log.info "Internet watchdog started with automatic WAN discovery; AP interface: $INTERFACE"
+    write_watchdog_status "unknown" "OFF" "" "Watchdog starting" "$(date +%s)"
 
     while true; do
         detected_wan=$(get_default_route_interface || true)
         now=$(date +%s)
+        wan_healthy=false
+        degraded=false
+        failure_reason=""
+        recovery_wan=""
 
         if is_usable_wan_interface "$detected_wan"; then
             cached_wan=$(read_cached_wan_interface || true)
             if [ "$cached_wan" != "$detected_wan" ]; then
                 save_cached_wan_interface "$detected_wan"
             fi
+            if [ -n "$last_known_wan" ] && [ "$last_known_wan" != "$detected_wan" ]; then
+                connectivity_failures=0
+            fi
             last_known_wan="$detected_wan"
             warned_no_wan=false
 
+            if ! has_wan_carrier "$detected_wan"; then
+                failure_reason="WAN $detected_wan has no carrier"
+                connectivity_failures=0
+            elif internet_connectivity_ok "$detected_wan"; then
+                wan_healthy=true
+                connectivity_failures=0
+            else
+                connectivity_failures=$((connectivity_failures + 1))
+                if [ "$connectivity_failures" -lt "$CONNECTIVITY_FAILURE_THRESHOLD" ]; then
+                    degraded=true
+                    failure_reason="Internet connectivity check failed on WAN $detected_wan ($connectivity_failures/$CONNECTIVITY_FAILURE_THRESHOLD consecutive failures)"
+                else
+                    failure_reason="Internet connectivity unavailable via WAN $detected_wan after $connectivity_failures consecutive failures"
+                fi
+            fi
+        else
+            failure_reason="Default route lost"
+            connectivity_failures=0
+        fi
+
+        if [ "$wan_healthy" = true ]; then
             if [ -n "$active_wan" ] && [ "$active_wan" != "$detected_wan" ]; then
                 remove_nat "$active_wan"
                 active_wan=""
             fi
 
-            # Checks are idempotent: missing rules are recreated.
+            # Checks are idempotent: missing rules are recreated only after connectivity returns.
             if add_nat "$detected_wan"; then
-                if [ "$active_wan" != "$detected_wan" ]; then
-                    bashio::log.info "Internet routing active via automatically discovered WAN $detected_wan"
+                if [ "$internet_down" = true ]; then
+                    bashio::log.info "Internet connectivity restored via WAN $detected_wan; routing rules recreated"
+                elif [ "$active_wan" != "$detected_wan" ]; then
+                    bashio::log.info "Internet routing active via automatically discovered WAN $detected_wan; carrier, default route, and HTTPS verified"
                 fi
                 active_wan="$detected_wan"
+                internet_down=false
+                last_failure_reason=""
             else
-                bashio::log.warning "Unable to configure Internet routing via $detected_wan"
-                active_wan=""
+                wan_healthy=false
+                failure_reason="Unable to configure Internet routing via $detected_wan"
             fi
-        else
+        fi
+
+        if [ "$degraded" = true ]; then
+            bashio::log.warning "$failure_reason; keeping the AP active and waiting before changing WAN routes"
+        elif [ "$wan_healthy" = false ]; then
+            if [ "$internet_down" = false ] || [ -n "$active_wan" ]; then
+                bashio::log.warning "$failure_reason; keeping the Wi-Fi access point and local HA traffic active"
+            fi
+            internet_down=true
+            last_failure_reason="$failure_reason"
+
             if [ -n "$active_wan" ]; then
-                bashio::log.warning "Default route lost; keeping the Wi-Fi access point and local HA traffic active"
                 remove_nat "$active_wan"
-                active_wan=""
             fi
+            if is_usable_wan_interface "$detected_wan" && [ "$detected_wan" != "$active_wan" ]; then
+                remove_nat "$detected_wan"
+            fi
+            active_wan=""
 
             recovery_wan=$(discover_wan_interface || true)
-
             if [ -z "$recovery_wan" ] && is_usable_wan_interface "$last_known_wan"; then
                 recovery_wan="$last_known_wan"
             fi
@@ -312,16 +445,50 @@ main() {
         fi
 
         if [ $((now - last_status)) -ge "$STATUS_INTERVAL" ]; then
-            if [ -n "$active_wan" ]; then
-                bashio::log.info "Status: Internet routing active via WAN $active_wan; AP interface $INTERFACE was not modified"
+            if [ -n "$active_wan" ] && [ "$degraded" = true ]; then
+                bashio::log.info "Status: Internet routing via WAN $active_wan is degraded ($connectivity_failures/$CONNECTIVITY_FAILURE_THRESHOLD failures); AP interface $INTERFACE was not modified"
+            elif [ -n "$active_wan" ]; then
+                bashio::log.info "Status: Internet connectivity and routing active via WAN $active_wan; carrier, default route, and HTTPS verified; AP interface $INTERFACE was not modified"
+            elif [ "$degraded" = true ]; then
+                bashio::log.info "Status: Internet connectivity degraded ($failure_reason); AP interface $INTERFACE was not modified"
+            elif [ "$internet_down" = true ]; then
+                bashio::log.info "Status: Internet routing inactive ($last_failure_reason); AP interface $INTERFACE was not modified"
             else
                 bashio::log.info "Status: Internet routing inactive; AP interface $INTERFACE was not modified"
             fi
             last_status="$now"
         fi
 
+        status_state="unknown"
+        status_connected="OFF"
+        status_wan="$detected_wan"
+        status_reason="$failure_reason"
+        if [ -n "$active_wan" ]; then
+            status_wan="$active_wan"
+            status_connected="ON"
+            if [ "$degraded" = true ]; then
+                status_state="degraded"
+            else
+                status_state="online"
+                status_reason="Carrier, default route, and HTTPS verified"
+            fi
+        elif [ "$internet_down" = true ]; then
+            status_state="offline"
+            status_reason="$last_failure_reason"
+            if [ -z "$status_wan" ]; then
+                status_wan="$last_known_wan"
+            fi
+        elif [ "$degraded" = true ]; then
+            status_state="degraded"
+        elif [ -z "$status_reason" ]; then
+            status_reason="Waiting for WAN status"
+        fi
+        write_watchdog_status "$status_state" "$status_connected" "$status_wan" "$status_reason" "$now"
+
         sleep "$CHECK_INTERVAL"
     done
 }
 
-main "$@"
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    main "$@"
+fi

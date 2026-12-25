@@ -80,6 +80,34 @@
 			"name": "Intervalle des logs de statut",
 			"description": "Nombre de secondes entre les messages périodiques de statut Internet. Valeur par défaut : 300."
 		},
+		"metrics_interval": {
+			"name": "Intervalle de télémétrie",
+			"description": "Nombre de secondes entre les mesures et les publications MQTT. Valeur par défaut : 30."
+		},
+		"mqtt_enabled": {
+			"name": "Exposer des capteurs MQTT",
+			"description": "Crée automatiquement dans Home Assistant l'état Internet, l'état de l'AP, le nombre de clients Wi-Fi et les débits WAN/AP."
+		},
+		"mqtt_host": {
+			"name": "Hôte MQTT personnalisé",
+			"description": "Laisser vide pour détecter automatiquement le service MQTT de Supervisor, notamment l'add-on Mosquitto."
+		},
+		"mqtt_port": {
+			"name": "Port MQTT personnalisé",
+			"description": "Port utilisé avec un hôte MQTT personnalisé. Le port du service Supervisor est détecté automatiquement."
+		},
+		"mqtt_username": {
+			"name": "Utilisateur MQTT personnalisé",
+			"description": "Laisser vide pour utiliser automatiquement les identifiants Supervisor ou une connexion anonyme."
+		},
+		"mqtt_password": {
+			"name": "Mot de passe MQTT personnalisé",
+			"description": "Mot de passe associé à l'utilisateur MQTT personnalisé. Il n'est jamais écrit dans les logs."
+		},
+		"mqtt_discovery_prefix": {
+			"name": "Préfixe MQTT Discovery",
+			"description": "Préfixe de découverte Home Assistant. Valeur par défaut : homeassistant."
+		},
 		"client_dns_override": {
 			"name": "Client DNS",
 			"description": "Liste d'adresses IP de serveur DNS à utiliser. Si vide, utilisera les serveurs DNS par défaut de Home Assisstant."

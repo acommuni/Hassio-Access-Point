@@ -8,6 +8,8 @@ Use your hass.io host as a WiFi access point, with automatic WAN discovery and I
 - MAC address filtering (allow/deny)
 - Internet routing for clients (Optional)
 - Automatic WAN discovery and recovery without restarting the local access point
+- Outage detection using the default route, WAN carrier, and active HTTPS connectivity, with three consecutive failures required before changing routes
+- Optional MQTT Discovery sensors for Internet/AP status, associated Wi-Fi clients, and WAN/AP throughput
 - Full date, time, and timezone on add-on and child process logs, including hostapd and dnsmasq (initial s6-rc messages remain managed by the base image)
 
 ## Installation
@@ -46,6 +48,13 @@ The official repository can remain configured. This fork installs as **Hass.io A
 - **check_interval** (_optional_): Seconds between WAN and Internet routing checks. Default: 15
 - **recovery_interval** (_optional_): Minimum seconds between DHCP renewal attempts. Default: 300
 - **status_interval** (_optional_): Seconds between periodic Internet status log messages. Default: 300
+- **metrics_interval** (_optional_): Seconds between MQTT measurements. Default: 30
+- **mqtt_enabled** (_optional_): Enable MQTT Discovery telemetry. Default: true
+- **mqtt_host** (_optional_): Custom MQTT broker host. Leave empty to auto-detect the Supervisor MQTT service
+- **mqtt_port** (_optional_): Custom MQTT broker port. Default: 1883
+- **mqtt_username** (_optional_): Custom MQTT username. Leave empty for Supervisor credentials or anonymous access
+- **mqtt_password** (_optional_): Custom MQTT password
+- **mqtt_discovery_prefix** (_optional_): Home Assistant MQTT Discovery prefix. Default: `homeassistant`
 - **client_dns_override** (_optional_): Specify list of DNS servers for clients. Requires DHCP to be enabled. Note: Add-on will try to use DNS servers of the parent host by default.
 - **dnsmasq_config_override** (_optional_): List of dnsmasq config options to add to dnsmasq.conf (can be used to override existing options, as well as reserving IPs, e.g. `dhcp-host=12:34:56:78:90:AB,192.168.99.123`)
 
@@ -73,8 +82,34 @@ Note: use either allow or deny lists for MAC filtering. If using allow, deny wil
     "check_interval": 15,
     "recovery_interval": 300,
     "status_interval": 300,
+    "metrics_interval": 30,
+    "mqtt_enabled": true,
+    "mqtt_host": "",
+    "mqtt_port": 1883,
+    "mqtt_username": "",
+    "mqtt_password": "",
+    "mqtt_discovery_prefix": "homeassistant",
     "client_dns_override": ['1.1.1.1', '8.8.8.8']
 ```
+
+### MQTT sensors
+
+Like the ebusd add-on, this fork can use the Supervisor MQTT service and Home Assistant MQTT Discovery. Install and start the **Mosquitto broker** add-on, configure Home Assistant's **MQTT** integration, and leave `mqtt_host` empty. The credentials are read automatically from Supervisor. No manual sensor YAML is required.
+
+The following entities are created under the **Hass.io Access Point Watchdog** device:
+
+| Entity | Meaning |
+| --- | --- |
+| `Internet status` | `online`, `degraded`, `offline`, `disabled`, or `unknown`, with WAN, reason, and heartbeat attributes |
+| `Internet connected` | Binary connectivity sensor derived from the watchdog state |
+| `Access point active` | Binary sensor based on hostapd, the AP link, and `iw` AP mode |
+| `Connected Wi-Fi clients` | Number of associated stations reported by `iw dev <interface> station dump` |
+| `WAN download` / `WAN upload` | WAN received/transmitted throughput in `kbit/s` |
+| `Wi-Fi AP download` / `Wi-Fi AP upload` | AP transmitted/received throughput in `kbit/s`, from the clients' perspective |
+
+Throughput is calculated from the interface byte counters between two samples, so the first rate appears after two telemetry intervals. Counter resets and WAN interface changes start a new baseline. Sensor states expire after three missed telemetry intervals. Discovery and availability messages are retained, but measurement payloads are not.
+
+For an external broker, set `mqtt_host`, `mqtt_port`, `mqtt_username`, and `mqtt_password`. Custom broker connections currently use plain MQTT without TLS. Set `mqtt_enabled` to `false` to disable telemetry completely. Telemetry runs in a separate optional process and is deliberately excluded from the supervision that stops the add-on, so an unavailable broker cannot stop hostapd or the local AP.
 
 ### Device & OS compatibility
 

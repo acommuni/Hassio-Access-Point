@@ -80,6 +80,34 @@
 			"name": "Status Log Interval",
 			"description": "Seconds between periodic Internet status log messages. Default: 300."
 		},
+		"metrics_interval": {
+			"name": "Telemetry Interval",
+			"description": "Seconds between measurements and MQTT publications. Default: 30."
+		},
+		"mqtt_enabled": {
+			"name": "Expose MQTT Sensors",
+			"description": "Automatically create Home Assistant entities for Internet status, AP status, Wi-Fi client count, and WAN/AP throughput."
+		},
+		"mqtt_host": {
+			"name": "Custom MQTT Host",
+			"description": "Leave empty to auto-detect the Supervisor MQTT service, including the Mosquitto add-on."
+		},
+		"mqtt_port": {
+			"name": "Custom MQTT Port",
+			"description": "Port used with a custom MQTT host. The Supervisor service port is auto-detected."
+		},
+		"mqtt_username": {
+			"name": "Custom MQTT Username",
+			"description": "Leave empty to use Supervisor credentials automatically or an anonymous connection."
+		},
+		"mqtt_password": {
+			"name": "Custom MQTT Password",
+			"description": "Password for the custom MQTT username. It is never written to logs."
+		},
+		"mqtt_discovery_prefix": {
+			"name": "MQTT Discovery Prefix",
+			"description": "Home Assistant discovery prefix. Default: homeassistant."
+		},
 		"client_dns_override": {
 			"name": "Client DNS ",
 			"description": "A list of DNS server IPs to use. If empty, will use Homeassistant's default DNS servers."
