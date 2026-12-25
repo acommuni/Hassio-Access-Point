@@ -1,5 +1,8 @@
 #!/usr/bin/with-contenv bashio
 
+# Keep strict-mode failures visible in the add-on log.
+trap 'status=$?; printf "FATAL: internet-watchdog.sh line %s exited with status %s\n" "$LINENO" "$status" >&2; exit "$status"' ERR
+
 # Automatic WAN discovery with no manual interface configuration.
 # Never modify the AP interface, its IP address, its local route, or the INPUT table.
 # Never restart hostapd or dnsmasq when the Internet route disappears.

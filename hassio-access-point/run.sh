@@ -1,5 +1,9 @@
 #!/usr/bin/with-contenv bashio
 
+# Bashio enables errexit, nounset, pipefail and inherit_errexit. Report any
+# unexpected failure instead of letting the add-on restart without a reason.
+trap 'status=$?; printf "FATAL: run.sh line %s exited with status %s\n" "$LINENO" "$status" >&2; exit "$status"' ERR
+
 # Fork-specific settings, overridable through the container environment.
 ADDON_NAME="${ADDON_NAME:-Hass.io Access Point Watchdog}"
 INTERNET_WATCHDOG="${INTERNET_WATCHDOG:-/internet-watchdog.sh}"
@@ -24,7 +28,18 @@ timestamp_stream() {
     done
 }
 
+# Emit an initial timestamped line before redirection or configuration reads, so
+# startup failures still leave a visible trace in the add-on log.
+printf '[%s] Starting %s Addon on Alpine %s\n' "$(date "+$LOG_TIMESTAMP_FORMAT")" "$ADDON_NAME" "$(cat /etc/alpine-release)"
+
 exec > >(timestamp_stream) 2>&1
+
+# Bashio 0.20 keeps its own output descriptor (LOG_FD). Reattach it to the
+# timestamped stream; otherwise Bashio messages bypass timestamp_stream.
+if declare -F bashio::log.reinitialize_output >/dev/null; then
+    bashio::log.reinitialize_output
+fi
+bashio::log.info "Timestamped logging enabled on Alpine $(cat /etc/alpine-release) with Bash $BASH_VERSION"
 
 # SIGTERM-handler this funciton will be executed when the container receives the SIGTERM signal (when stopping)
 term_handler(){
@@ -35,33 +50,44 @@ term_handler(){
 	if [ -n "${HOSTAPD_PID:-}" ]; then
 		kill "$HOSTAPD_PID" 2>/dev/null || true
 	fi
-	ifdown $INTERFACE
-	ip link set $INTERFACE down
-	ip addr flush dev $INTERFACE
+	if [ -n "${INTERFACE:-}" ]; then
+		if command -v ifdown >/dev/null 2>&1; then
+			ifdown "$INTERFACE" 2>/dev/null || true
+		fi
+		ip link set "$INTERFACE" down 2>/dev/null || true
+		ip addr flush dev "$INTERFACE" 2>/dev/null || true
+	fi
 	exit 0
 }
 
 # Logging function to set verbosity of output to addon log
 logger(){
-    msg=$1
-    level=$2
-    if [ $DEBUG -ge $level ]; then
-        echo $msg
+    local msg="$1"
+    local level="$2"
+    if [ "${DEBUG:-0}" -ge "$level" ]; then
+        printf '%s\n' "$msg"
     fi
 }
 
 CONFIG_PATH=/data/options.json
 
-# Convert integer configs to boolean, to avoid a breaking old configs
+# Convert legacy integer configs to booleans without triggering errexit.
 declare -r bool_configs=( hide_ssid client_internet_access dhcp )
-for i in $bool_configs ; do
-    if bashio::config.true $i || bashio::config.false $i ; then
-        continue
-    elif [ $config_value -eq 0 ] ; then
-        bashio::addon.option $config_value false
-    else
-        bashio::addon.option $config_value true
-    fi
+for i in "${bool_configs[@]}"; do
+    config_value=$(bashio::config "$i")
+    case "$config_value" in
+        true|false)
+            ;;
+        0)
+            bashio::app.option "$i" "^false"
+            ;;
+        1)
+            bashio::app.option "$i" "^true"
+            ;;
+        *)
+            bashio::log.warning "Ignoring invalid boolean value for $i: $config_value"
+            ;;
+    esac
 done
 
 SSID=$(bashio::config "ssid")
@@ -71,8 +97,8 @@ ADDRESS=$(bashio::config "address")
 NETMASK=$(bashio::config "netmask")
 BROADCAST=$(bashio::config "broadcast")
 INTERFACE=$(bashio::config "interface")
-HIDE_SSID=$(bashio::config.false "hide_ssid"; echo $?)
-DHCP=$(bashio::config.false "dhcp"; echo $?)
+if bashio::config.true "hide_ssid"; then HIDE_SSID=1; else HIDE_SSID=0; fi
+if bashio::config.true "dhcp"; then DHCP=1; else DHCP=0; fi
 DHCP_START_ADDR=$(bashio::config "dhcp_start_addr" )
 DHCP_END_ADDR=$(bashio::config "dhcp_end_addr" )
 DNSMASQ_CONFIG_OVERRIDE=$(bashio::config 'dnsmasq_config_override' )
@@ -81,13 +107,11 @@ DENY_MAC_ADDRESSES=$(bashio::config 'deny_mac_addresses' )
 DEBUG=$(bashio::config 'debug' )
 HT_CAPAB=$(bashio::config 'ht_capab' '[HT40][SHORT-GI-20][DSSS_CCK-40]')
 HOSTAPD_CONFIG_OVERRIDE=$(bashio::config 'hostapd_config_override' )
-CLIENT_INTERNET_ACCESS=$(bashio::config.false 'client_internet_access'; echo $?)
+if bashio::config.true 'client_internet_access'; then CLIENT_INTERNET_ACCESS=1; else CLIENT_INTERNET_ACCESS=0; fi
 CLIENT_DNS_OVERRIDE=$(bashio::config 'client_dns_override' )
 DNSMASQ_CONFIG_OVERRIDE=$(bashio::config 'dnsmasq_config_override' )
 
 # Internet routing is managed by internet-watchdog.sh
-
-echo "Starting $ADDON_NAME Addon"
 
 # Setup interface
 logger "# Setup interface:" 1
@@ -193,7 +217,7 @@ if [ ${#HOSTAPD_CONFIG_OVERRIDE} -ge 1 ]; then
 fi
 
 # Setup dnsmasq.conf if DHCP is enabled in config
-if $(bashio::config.true "dhcp"); then
+if bashio::config.true "dhcp"; then
     logger "# DHCP enabled. Setup dnsmasq:" 1
     logger "Add to dnsmasq.conf: dhcp-range=$DHCP_START_ADDR,$DHCP_END_ADDR,12h" 1
         echo "dhcp-range=$DHCP_START_ADDR,$DHCP_END_ADDR,12h"$'\n' >> /dnsmasq.conf
@@ -211,7 +235,7 @@ if $(bashio::config.true "dhcp"); then
             echo "$dns_string"$'\n' >> /dnsmasq.conf
             logger "Add custom DNS: $dns_string" 0
         else
-            IFS=$'\n' read -r -d '' -a dns_array < <( nmcli device show | grep IP4.DNS | awk '{print $2}' && printf '\0' )
+            IFS=$'\n' read -r -d '' -a dns_array < <( nmcli device show | grep IP4.DNS | awk '{print $2}' && printf '\0' ) || true
 
             if [ ${#dns_array[@]} -eq 0 ]; then
                 logger "Couldn't get DNS servers from host. Consider setting with 'client_dns_override' config option." 0
@@ -242,7 +266,7 @@ fi
 # Internet NAT and forwarding are managed by internet-watchdog.sh
 
 # Start dnsmasq if DHCP is enabled in config
-if $(bashio::config.true "dhcp"); then
+if bashio::config.true "dhcp"; then
     logger "## Starting dnsmasq daemon" 1
     if dnsmasq -C /dnsmasq.conf; then
         bashio::log.info "dnsmasq started for DHCP on $INTERFACE"
@@ -274,8 +298,11 @@ fi
 
 EXITED_PID=""
 if [ -n "$WATCHDOG_PID" ]; then
-    wait -n -p EXITED_PID "$HOSTAPD_PID" "$WATCHDOG_PID"
-    EXIT_STATUS=$?
+    if wait -n -p EXITED_PID "$HOSTAPD_PID" "$WATCHDOG_PID"; then
+        EXIT_STATUS=0
+    else
+        EXIT_STATUS=$?
+    fi
     if [ "$EXITED_PID" = "$HOSTAPD_PID" ]; then
         bashio::log.error "hostapd stopped with status $EXIT_STATUS; add-on will exit"
     elif [ "$EXITED_PID" = "$WATCHDOG_PID" ]; then
@@ -284,8 +311,11 @@ if [ -n "$WATCHDOG_PID" ]; then
         bashio::log.error "A supervised process stopped with status $EXIT_STATUS; add-on will exit"
     fi
 else
-    wait "$HOSTAPD_PID"
-    EXIT_STATUS=$?
+    if wait "$HOSTAPD_PID"; then
+        EXIT_STATUS=0
+    else
+        EXIT_STATUS=$?
+    fi
     bashio::log.error "hostapd stopped with status $EXIT_STATUS; add-on will exit"
 fi
 

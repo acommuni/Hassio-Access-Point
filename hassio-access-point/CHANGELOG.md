@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.4.10] - 2026-12-25
+
+### Added
+- Display the Alpine version in the initial startup message
+
+### Fixed
+- Reinitialize Bashio output after enabling timestamps so add-on and watchdog messages use the timestamped stream
+- Emit the startup message before configuration reads and default `BUILD_FROM` to Alpine 3.24 for current Supervisor builds
+- Prevent Bashio 0.20 strict mode from silently exiting while reading enabled boolean options
+- Replace the removed `bashio::addon.option` API, fix legacy boolean conversion, and log supervised process exit statuses before exiting
+- Report unexpected script failures with their line number and exit status in both add-on scripts
+- Handle empty DNS discovery and missing `ifdown` without strict-mode exits during startup or shutdown
+
 ## [0.5.4.9] - 2026-12-25
 
 ### Added
