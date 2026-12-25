@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.5.5] - 2026-12-25
+
+### Added
+- Expose connected Wi-Fi client MAC addresses and per-client details as MQTT sensor attributes
+- Resolve client IP addresses on a best-effort basis from the AP interface neighbor table, retaining IPv4/IPv6 addresses and reporting unknown addresses as `null`
+
 ## [0.5.5.4] - 2026-12-25
 
 ### Fixed

@@ -253,9 +253,14 @@ publish_discovery() {
         "${MQTT_BASE_TOPIC}/ap/active" \
         '{"device_class":"power","payload_on":"ON","payload_off":"OFF","icon":"mdi:access-point"}' || return 1
 
+    extra=$(jq -n --arg attributes_topic "${MQTT_BASE_TOPIC}/ap/clients/attributes" '{
+        unit_of_measurement: "clients",
+        state_class: "measurement",
+        icon: "mdi:account-multiple",
+        json_attributes_topic: $attributes_topic
+    }') || return 1
     publish_discovery_config "sensor" "ap_clients" "Connected Wi-Fi clients" \
-        "${MQTT_BASE_TOPIC}/ap/clients" \
-        '{"unit_of_measurement":"clients","state_class":"measurement","icon":"mdi:account-multiple"}' || return 1
+        "${MQTT_BASE_TOPIC}/ap/clients" "$extra" || return 1
 
     publish_rate_discovery "wan_download" "WAN download" \
         "${MQTT_BASE_TOPIC}/wan/download_kbps" "mdi:download" || return 1
@@ -340,11 +345,36 @@ diagnostic_compact() {
     printf '%.600s' "$value"
 }
 
+get_neighbor_ip_mappings() {
+    local neighbors=""
+
+    # Best-effort passive resolution. No ping or network scan is performed.
+    if neighbors=$(ip neigh show dev "$INTERFACE" 2>/dev/null); then
+        awk '
+            {
+                mac = ""
+                for (i = 1; i <= NF; i++) {
+                    if ($i == "lladdr" && i < NF) {
+                        mac = tolower($(i + 1))
+                        break
+                    }
+                }
+                if (mac != "" && $1 != "") {
+                    print mac ";" $1
+                }
+            }
+        ' <<< "$neighbors"
+    fi
+    return 0
+}
+
 collect_ap_metrics() {
     local link_state=""
     local ap_info=""
     local stations=""
     local station_macs=""
+    local neighbor_mappings=""
+    local clients_attributes=""
     local clients=0
     local clients_display="unknown"
     local hostapd_running=false
@@ -394,7 +424,30 @@ collect_ap_metrics() {
         if [ "$clients" -gt 0 ]; then
             AP_ACTIVE="ON"
         fi
-        if publish_metric "${MQTT_BASE_TOPIC}/ap/clients" "$clients"; then
+        neighbor_mappings=$(get_neighbor_ip_mappings)
+        clients_attributes=$(jq -n \
+            --argjson count "$clients" \
+            --arg macs "$station_macs" \
+            --arg neighbors "$neighbor_mappings" '
+            ($macs | split(",") | map(select(length > 0))) as $mac_addresses
+            | (reduce ($neighbors | split("\n")[] | select(length > 0) | split(";")) as $entry
+                ({}; .[$entry[0]] = ((.[$entry[0]] // []) + [$entry[1]]))) as $ips_by_mac
+            | {
+                count: $count,
+                mac_addresses: $mac_addresses,
+                clients: [$mac_addresses[] | . as $mac
+                    | ($mac | ascii_downcase) as $normalized_mac
+                    | ($ips_by_mac[$normalized_mac] // []) as $addresses
+                    | ($addresses | sort_by(contains(":"))) as $ordered_addresses
+                    | {
+                        mac: $mac,
+                        ip: ($ordered_addresses[0] // null),
+                        ip_addresses: $ordered_addresses
+                    }
+                ]
+            }')
+        if publish_metric "${MQTT_BASE_TOPIC}/ap/clients" "$clients" && \
+            publish_metric "${MQTT_BASE_TOPIC}/ap/clients/attributes" "$clients_attributes"; then
             clients_publish=true
         else
             clients_publish=false

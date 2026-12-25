@@ -103,9 +103,11 @@ The following entities are created under the **Hass.io Access Point Watchdog** d
 | `Internet status` | `online`, `degraded`, `offline`, `disabled`, or `unknown`, with WAN, reason, and heartbeat attributes |
 | `Internet connected` | Binary connectivity sensor derived from the watchdog state |
 | `Access point active` | Binary sensor based on hostapd, the AP link, and `iw` AP mode |
-| `Connected Wi-Fi clients` | Number of associated stations reported by `iw dev <interface> station dump` |
+| `Connected Wi-Fi clients` | Number of associated stations reported by `iw dev <interface> station dump`, with MAC and best-effort IP attributes |
 | `WAN download` / `WAN upload` | WAN received/transmitted throughput in `kbit/s` |
 | `Wi-Fi AP download` / `Wi-Fi AP upload` | AP transmitted/received throughput in `kbit/s`, from the clients' perspective |
+
+The `Connected Wi-Fi clients` sensor also exposes `mac_addresses` and `clients` attributes. Each entry in `clients` contains `mac`, `ip`, and `ip_addresses`. IP resolution is passive, using the neighbor table on the AP interface: IPv4 is preferred for `ip`, all known addresses are retained in `ip_addresses`, and an unknown address is represented by `null` or an empty list. No ping or network scan is performed.
 
 Throughput is calculated from the interface byte counters between two samples, so the first rate appears after two telemetry intervals. Counter resets and WAN interface changes start a new baseline. Sensor states expire after three missed telemetry intervals. Discovery and availability messages are retained, but measurement payloads are not.
 
