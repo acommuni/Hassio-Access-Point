@@ -1,5 +1,5 @@
 {
-  "name": "Hass.io Access Point",
-  "url": "https://github.com/ex-ml/Hassio-Access-Point",
-  "maintainer": "ex-ml <ex_ml@sent.com>"
+  "name": "Hass.io Access Point Watchdog (acommuni)",
+  "url": "https://github.com/acommuni/Hassio-Access-Point",
+  "maintainer": "acommuni"
 }

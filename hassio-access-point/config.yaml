@@ -1,12 +1,12 @@
 ---
-name: Hass.io Access Point
-version: 0.5.4.5
-slug: hassio-access-point
-description: Create a WiFi access point to directly connect devices to Home Assistant
+name: Hass.io Access Point Watchdog
+version: 0.5.4.7
+slug: hassio-access-point-watchdog
+description: Create a WiFi access point with autonomous Internet recovery, alongside the official add-on
 arch: [armhf, armv7, aarch64, amd64, i386]
-url: https://github.com/ex-ml/hassio-access-point
+url: https://github.com/acommuni/Hassio-Access-Point/tree/main/hassio-access-point
 startup: system
-boot: auto
+boot: manual
 host_network: true
 apparmor: true
 host_dbus: true

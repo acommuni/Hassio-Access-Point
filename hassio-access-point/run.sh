@@ -1,8 +1,19 @@
 #!/usr/bin/with-contenv bashio
 
+# Fork-specific settings, overridable through the container environment.
+ADDON_NAME="${ADDON_NAME:-Hass.io Access Point Watchdog}"
+INTERNET_WATCHDOG="${INTERNET_WATCHDOG:-/internet-watchdog.sh}"
+AP_ISOLATE="${AP_ISOLATE:-0}"
+
 # SIGTERM-handler this funciton will be executed when the container receives the SIGTERM signal (when stopping)
 term_handler(){
-	logger "Stopping Hass.io Access Point" 0
+	logger "Stopping $ADDON_NAME" 0
+	if [ -n "${WATCHDOG_PID:-}" ]; then
+		kill "$WATCHDOG_PID" 2>/dev/null || true
+	fi
+	if [ -n "${HOSTAPD_PID:-}" ]; then
+		kill "$HOSTAPD_PID" 2>/dev/null || true
+	fi
 	ifdown $INTERFACE
 	ip link set $INTERFACE down
 	ip addr flush dev $INTERFACE
@@ -53,10 +64,9 @@ CLIENT_INTERNET_ACCESS=$(bashio::config.false 'client_internet_access'; echo $?)
 CLIENT_DNS_OVERRIDE=$(bashio::config 'client_dns_override' )
 DNSMASQ_CONFIG_OVERRIDE=$(bashio::config 'dnsmasq_config_override' )
 
-# Get the Default Route interface
-DEFAULT_ROUTE_INTERFACE=$(ip route show default | awk '/^default/ { print $5 }')
+# Internet routing is managed by internet-watchdog.sh
 
-echo "Starting Hass.io Access Point Addon"
+echo "Starting $ADDON_NAME Addon"
 
 # Setup interface
 logger "# Setup interface:" 1
@@ -147,6 +157,10 @@ ifconfig $INTERFACE $ADDRESS netmask $NETMASK broadcast $BROADCAST
 logger "Add to hostapd.conf: interface=$INTERFACE" 1
 echo "interface=$INTERFACE"$'\n' >> /hostapd.conf
 
+# Allow local communication between Wi-Fi clients by default.
+logger "Add to hostapd.conf: ap_isolate=$AP_ISOLATE" 1
+echo "ap_isolate=$AP_ISOLATE"$'\n' >> /hostapd.conf
+
 # Append override options to hostapd.conf
 if [ ${#HOSTAPD_CONFIG_OVERRIDE} -ge 1 ]; then
     logger "# Custom hostapd config options:" 0
@@ -204,38 +218,7 @@ else
 	logger "# DHCP not enabled. Skipping dnsmasq" 1
 fi
 
-is_masquerading_enabled() {
-    iptables-nft -t nat -C POSTROUTING -o $DEFAULT_ROUTE_INTERFACE -j MASQUERADE -m comment --comment "ap-addon-inet" 2>/dev/null
-}
-
-is_forwarding_enabled() {
-    iptables-nft -C FORWARD -i $INTERFACE -o $DEFAULT_ROUTE_INTERFACE -j ACCEPT -m comment --comment "ap-addon-inet" 2>/dev/null
-}
-
-# Setup Client Internet Access
-if $(bashio::config.true "client_internet_access"); then
-    ## Add masquerade if not already present
-    if ! is_masquerading_enabled; then
-        iptables-nft -t nat -A POSTROUTING -o $DEFAULT_ROUTE_INTERFACE -j MASQUERADE -m comment --comment "ap-addon-inet"
-    fi
-
-    ## Allow forwarding if not already allowed
-    if ! is_forwarding_enabled; then
-        iptables-nft -A FORWARD -i $INTERFACE -o $DEFAULT_ROUTE_INTERFACE -j ACCEPT -m comment --comment "ap-addon-inet"
-        iptables-nft -A FORWARD -i $DEFAULT_ROUTE_INTERFACE -o $INTERFACE -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT -m comment --comment "ap-addon-inet"
-    fi
-else
-    ## Remove masquerade if present
-    if is_masquerading_enabled; then
-        iptables-nft -t nat -D POSTROUTING -o $DEFAULT_ROUTE_INTERFACE -j MASQUERADE -m comment --comment "ap-addon-inet"
-    fi
-
-    ## Remove forwarding if present
-    if is_forwarding_enabled; then
-        iptables-nft -D FORWARD -i $INTERFACE -o $DEFAULT_ROUTE_INTERFACE -j ACCEPT -m comment --comment "ap-addon-inet"
-        iptables-nft -D FORWARD -i $DEFAULT_ROUTE_INTERFACE -o $INTERFACE -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT -m comment --comment "ap-addon-inet"
-    fi
-fi
+# Internet NAT and forwarding are managed by internet-watchdog.sh
 
 # Start dnsmasq if DHCP is enabled in config
 if $(bashio::config.true "dhcp"); then
@@ -245,8 +228,25 @@ fi
 
 logger "## Starting hostapd daemon" 1
 # If debug level is greater than 1, start hostapd in debug mode
-if [ $DEBUG -gt 1 ]; then
-    hostapd -d /hostapd.conf & wait ${!}
+if [ "$DEBUG" -gt 1 ]; then
+    hostapd -d /hostapd.conf &
 else
-    hostapd /hostapd.conf & wait ${!}
+    hostapd /hostapd.conf &
+fi
+HOSTAPD_PID=$!
+
+WATCHDOG_PID=""
+if bashio::config.true "client_internet_access"; then
+    logger "## Starting Internet watchdog" 1
+    "$INTERNET_WATCHDOG" &
+    WATCHDOG_PID=$!
+else
+    # Remove legacy Internet rules without affecting local AP traffic
+    "$INTERNET_WATCHDOG"
+fi
+
+if [ -n "$WATCHDOG_PID" ]; then
+    wait -n "$HOSTAPD_PID" "$WATCHDOG_PID"
+else
+    wait "$HOSTAPD_PID"
 fi

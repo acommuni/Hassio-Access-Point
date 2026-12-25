@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.4.7] - 2026-12-24
+
+### Added
+- Automatic WAN discovery and recovery with a persistent interface cache
+- Background Internet watchdog independent from hostapd and the local Wi-Fi network
+
+### Changed
+- Use the dedicated `hassio-access-point-watchdog` slug so the fork can be installed alongside the official add-on while keeping the original directory name
+- Use fork-specific repository metadata and the dedicated `ap-addon-inet-watchdog` firewall rule tag
+- Default to manual boot so both access point add-ons are not started automatically at the same time
+- Make fork-specific shell settings overridable through the container environment and generate `ap_isolate` from `run.sh`
+
+### Fixed
+- Prevent restart loops when the default route disappears
+- Keep the local access point and HA traffic active during Internet outages
+- Explicitly allow communication between Wi-Fi clients with `ap_isolate=0`
+
 ## [0.5.4] - 2025-11-03
 
 ### Added

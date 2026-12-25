@@ -21,6 +21,7 @@ COPY hostapd.conf /
 COPY dnsmasq.conf /
 
 COPY run.sh /
-RUN chmod a+x /run.sh
+COPY internet-watchdog.sh /
+RUN chmod a+x /run.sh /internet-watchdog.sh
 
 CMD [ "/run.sh" ]

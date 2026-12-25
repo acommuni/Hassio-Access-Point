@@ -1,5 +1,5 @@
-# Hass.io Access Point
-Use your hass.io host as a WiFi access point - perfect for off-grid and security focused installations.
+# Hass.io Access Point Watchdog
+Use your hass.io host as a WiFi access point, with automatic WAN discovery and Internet recovery. This fork can be installed alongside the official Hass.io Access Point add-on.
 
 ## Main features
 - Create a WiFi access point with built-in (Raspberry Pi) or external WiFi (USB) cards (using hostapd)
@@ -7,12 +7,20 @@ Use your hass.io host as a WiFi access point - perfect for off-grid and security
 - DHCP server (Optional. Uses dnsmasq)
 - MAC address filtering (allow/deny)
 - Internet routing for clients (Optional)
-
+- Automatic WAN discovery and recovery without restarting the local access point
 
 ## Installation
 
-Please add
-`https://github.com/ex-ml/hassio-access-point` to your hass.io addon repositories list. If you're not sure how, see [instructions](https://www.home-assistant.io/hassio/installing_third_party_addons/) on the Home Assistant website.
+Add `https://github.com/acommuni/Hassio-Access-Point` to your Home Assistant add-on repositories list. If you're not sure how, see the [Home Assistant instructions](https://www.home-assistant.io/hassio/installing_third_party_addons/).
+
+The official repository can remain configured. This fork installs as **Hass.io Access Point Watchdog** with the slug `hassio-access-point-watchdog`; the official add-on keeps its own name and slug.
+
+## Coexistence with the official add-on
+
+- Install both add-ons, but run only one at a time. They both default to `wlan0` and `192.168.99.1` and modify the host network.
+- This fork defaults to manual boot. In Home Assistant, enable **Start on boot** for only the add-on you want to use, and stop the other one before starting it.
+- The watchdog uses the dedicated firewall tag `ap-addon-inet-watchdog`, so it does not manage rules created by the official add-on.
+- If you previously installed this fork under the old `hassio-access-point` slug, copy its options to the new Watchdog add-on. Home Assistant does not migrate that configuration automatically.
 
 ## Config
 
