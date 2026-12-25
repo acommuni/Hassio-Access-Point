@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.5.2] - 2026-12-25
+
+### Fixed
+- Detect the active AP from hostapd, interface flags, or associated stations instead of requiring a specific `state UP` string
+- Count Wi-Fi stations independently of the AP state heuristic and avoid publishing a false zero when the station query fails
+
 ## [0.5.5.1] - 2026-12-25
 
 ### Fixed

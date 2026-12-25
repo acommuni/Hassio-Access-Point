@@ -37,6 +37,7 @@ INTERNET_REASON="No watchdog status available"
 INTERNET_UPDATED=0
 WAN_INTERFACE=""
 AP_ACTIVE="OFF"
+AP_STATIONS_WARNING_REPORTED=false
 
 declare -a MQTT_ARGS=()
 declare -A PREV_INTERFACE=()
@@ -293,27 +294,37 @@ collect_ap_metrics() {
     local ap_info=""
     local stations=""
     local clients=0
+    local hostapd_running=false
 
     AP_ACTIVE="OFF"
     if [ -n "$AP_HOSTAPD_PID" ] && kill -0 "$AP_HOSTAPD_PID" 2>/dev/null; then
+        hostapd_running=true
         link_state=$(ip -o link show "$INTERFACE" 2>/dev/null) || link_state=""
         ap_info=$(iw dev "$INTERFACE" info 2>/dev/null) || ap_info=""
-        if [[ "$link_state" == *"state UP"* && "$ap_info" == *"type AP"* ]]; then
+        if [[ "$ap_info" == *"type AP"* || "$link_state" == *"LOWER_UP"* ]]; then
             AP_ACTIVE="ON"
         fi
     fi
-    publish_metric "${MQTT_BASE_TOPIC}/ap/active" "$AP_ACTIVE" || true
 
-    if [ "$AP_ACTIVE" = "ON" ]; then
+    # Read stations independently of the AP state heuristic. Associated stations
+    # are also positive proof that the AP is running.
+    if [ "$hostapd_running" = true ]; then
         if stations=$(iw dev "$INTERFACE" station dump 2>/dev/null); then
+            AP_STATIONS_WARNING_REPORTED=false
             clients=$(awk '/^Station / { count++ } END { print count + 0 }' <<< "$stations")
+            if [ "$clients" -gt 0 ]; then
+                AP_ACTIVE="ON"
+            fi
             publish_metric "${MQTT_BASE_TOPIC}/ap/clients" "$clients" || true
-        else
-            bashio::log.warning "Unable to read Wi-Fi stations on $INTERFACE"
+        elif [ "$AP_STATIONS_WARNING_REPORTED" = false ]; then
+            bashio::log.warning "Unable to read Wi-Fi stations on $INTERFACE; client count will not be updated"
+            AP_STATIONS_WARNING_REPORTED=true
         fi
     else
         publish_metric "${MQTT_BASE_TOPIC}/ap/clients" "0" || true
     fi
+
+    publish_metric "${MQTT_BASE_TOPIC}/ap/active" "$AP_ACTIVE" || true
 }
 
 read_counter() {
