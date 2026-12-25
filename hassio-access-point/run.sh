@@ -167,7 +167,7 @@ echo "ssid=$SSID"$'\n' >> /hostapd.conf
 logger "Add to hostapd.conf: wpa_passphrase=********" 1
 echo "wpa_passphrase=$WPA_PASSPHRASE"$'\n' >> /hostapd.conf
 logger "Add to hostapd.conf: channel=$CHANNEL" 1
-echo "channel=$CHANNEL"'\n' >> /hostapd.conf
+echo "channel=$CHANNEL"$'\n' >> /hostapd.conf
 logger "Add to hostapd.conf: ignore_broadcast_ssid=$HIDE_SSID" 1
 echo "ignore_broadcast_ssid=$HIDE_SSID"$'\n' >> /hostapd.conf
 logger "Add to hostapd.conf: ht_capab=$HT_CAPAB" 1
@@ -198,7 +198,7 @@ elif [ ${#DENY_MAC_ADDRESSES} -ge 1 ]; then
             echo "$mac"$'\n' >> /hostapd.deny
             logger "$mac" 0
         done
-        logger "Add to hostapd.conf: accept_mac_file=/hostapd.deny" 1
+        logger "Add to hostapd.conf: deny_mac_file=/hostapd.deny" 1
         echo "deny_mac_file=/hostapd.deny"$'\n' >> /hostapd.conf
 ## else set macaddr_acl to 0, with blank allow and deny files
 else
@@ -301,7 +301,9 @@ bashio::log.info "hostapd launched on $INTERFACE (PID $HOSTAPD_PID)"
 # a broker or telemetry failure must never stop hostapd or the local AP.
 TELEMETRY_PID=""
 if bashio::config.true "mqtt_enabled"; then
-    AP_HOSTAPD_PID="$HOSTAPD_PID" "$TELEMETRY_SCRIPT" &
+    # with-contenv clears inline environment assignments before Bashio starts.
+    # Pass the PID as the first script argument so it reaches the telemetry process.
+    "$TELEMETRY_SCRIPT" "$HOSTAPD_PID" &
     TELEMETRY_PID=$!
     bashio::log.info "MQTT telemetry launched (PID $TELEMETRY_PID)"
 fi

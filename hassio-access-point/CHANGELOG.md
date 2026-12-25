@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.5.4] - 2026-12-25
+
+### Fixed
+- Pass the hostapd PID as a script argument because `with-contenv` clears inline environment assignments before Bashio starts
+
+### Changed
+- Use the `power` device class for the AP binary sensor so Home Assistant displays On/Off instead of Running/Not running
+- Rename the Internet entities to `Connexion Internet` for the connectivity state and `Diagnostic Internet` for the detailed online/offline status
+
 ## [0.5.5.3] - 2026-12-25
 
 ### Fixed

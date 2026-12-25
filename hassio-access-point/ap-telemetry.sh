@@ -5,7 +5,9 @@ trap 'status=$?; printf "FATAL: ap-telemetry.sh line %s exited with status %s\n"
 
 INTERFACE="${INTERFACE:-}"
 ADDON_NAME="${ADDON_NAME:-Hass.io Access Point Watchdog}"
-AP_HOSTAPD_PID="${AP_HOSTAPD_PID:-}"
+# run.sh passes the PID as the first argument because with-contenv clears
+# inline environment assignments. Keep the environment as a manual fallback.
+AP_HOSTAPD_PID="${1:-${AP_HOSTAPD_PID:-}}"
 METRICS_INTERVAL="${METRICS_INTERVAL:-}"
 CHECK_INTERVAL="${CHECK_INTERVAL:-}"
 MQTT_HOST="${MQTT_HOST:-}"
@@ -240,16 +242,16 @@ publish_discovery() {
         icon: "mdi:wan",
         json_attributes_topic: $attributes_topic
     }') || return 1
-    publish_discovery_config "sensor" "internet_status" "Internet status" \
+    publish_discovery_config "sensor" "internet_status" "Diagnostic Internet" \
         "${MQTT_BASE_TOPIC}/internet/status" "$extra" || return 1
 
-    publish_discovery_config "binary_sensor" "internet_connected" "Internet connected" \
+    publish_discovery_config "binary_sensor" "internet_connected" "Connexion Internet" \
         "${MQTT_BASE_TOPIC}/internet/connected" \
         '{"device_class":"connectivity","payload_on":"ON","payload_off":"OFF"}' || return 1
 
     publish_discovery_config "binary_sensor" "ap_active" "Access point active" \
         "${MQTT_BASE_TOPIC}/ap/active" \
-        '{"device_class":"running","payload_on":"ON","payload_off":"OFF","icon":"mdi:access-point"}' || return 1
+        '{"device_class":"power","payload_on":"ON","payload_off":"OFF","icon":"mdi:access-point"}' || return 1
 
     publish_discovery_config "sensor" "ap_clients" "Connected Wi-Fi clients" \
         "${MQTT_BASE_TOPIC}/ap/clients" \
