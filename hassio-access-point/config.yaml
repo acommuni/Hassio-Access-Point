@@ -1,6 +1,6 @@
 ---
 name: Hass.io Access Point Watchdog
-version: 0.5.5.0
+version: 0.5.5.1
 slug: hassio-access-point-watchdog
 description: Create a WiFi access point with autonomous Internet recovery, alongside the official add-on
 arch: [aarch64, amd64]
@@ -8,6 +8,8 @@ url: https://github.com/acommuni/Hassio-Access-Point/tree/main/hassio-access-poi
 startup: system
 boot: manual
 host_network: true
+services:
+  - mqtt:want
 apparmor: true
 host_dbus: true
 privileged:

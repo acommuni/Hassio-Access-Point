@@ -31,7 +31,14 @@ timestamp_stream() {
 
 # Emit an initial timestamped line before redirection or configuration reads, so
 # startup failures still leave a visible trace in the add-on log.
-printf '[%s] Starting %s Addon on Alpine %s\n' "$(date "+$LOG_TIMESTAMP_FORMAT")" "$ADDON_NAME" "$(cat /etc/alpine-release)"
+STARTUP_TIMESTAMP=$(date "+$LOG_TIMESTAMP_FORMAT")
+ADDON_VERSION=$(bashio::app.version)
+ALPINE_VERSION=$(cat /etc/alpine-release)
+printf '[%s] Starting %s: add-on version %s, Alpine version %s\n' \
+    "$STARTUP_TIMESTAMP" \
+    "$ADDON_NAME" \
+    "$ADDON_VERSION" \
+    "$ALPINE_VERSION"
 
 exec > >(timestamp_stream) 2>&1
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.5.1] - 2026-12-25
+
+### Fixed
+- Declare the optional MQTT service dependency so the Supervisor allows automatic broker discovery instead of rejecting API requests as forbidden
+
+### Changed
+- Include the installed add-on version in the startup log, with explicitly named timestamp, add-on name, add-on version, and Alpine version variables
+
 ## [0.5.5.0] - 2026-12-25
 
 ### Added
