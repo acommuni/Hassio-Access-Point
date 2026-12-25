@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.5.3] - 2026-12-25
+
+### Fixed
+- Detect hostapd through `/proc` as a fallback when the PID passed to the telemetry process is unavailable or stale
+- Collect interface and associated-station evidence independently of hostapd PID detection, so connected clients still mark the AP active and update the client count
+
+### Changed
+- Log four detailed AP telemetry diagnostic cycles per startup, covering PID/`/proc` detection, `ip`/`iw` exit codes and outputs, station MAC addresses, AP state, and MQTT publish results
+
 ## [0.5.5.2] - 2026-12-25
 
 ### Fixed

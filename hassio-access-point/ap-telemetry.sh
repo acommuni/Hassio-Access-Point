@@ -17,6 +17,7 @@ MQTT_BASE_TOPIC="${MQTT_BASE_TOPIC:-hassio-access-point-watchdog}"
 MQTT_PUBLISH_TIMEOUT="${MQTT_PUBLISH_TIMEOUT:-10}"
 WATCHDOG_STATUS_FILE="${WATCHDOG_STATUS_FILE:-/data/watchdog-status.json}"
 SYSFS_NET_ROOT="${SYSFS_NET_ROOT:-/sys/class/net}"
+PROCFS_ROOT="${PROCFS_ROOT:-/proc}"
 
 DEVICE_ID="hassio_access_point_watchdog"
 AVAILABILITY_TOPIC="${MQTT_BASE_TOPIC}/availability"
@@ -38,6 +39,12 @@ INTERNET_UPDATED=0
 WAN_INTERFACE=""
 AP_ACTIVE="OFF"
 AP_STATIONS_WARNING_REPORTED=false
+AP_DIAGNOSTICS_TOTAL=4
+AP_DIAGNOSTICS_REMAINING=$AP_DIAGNOSTICS_TOTAL
+AP_DIAGNOSTICS_CYCLE=0
+HOSTAPD_PID_ALIVE="missing"
+HOSTAPD_DETECTION_SOURCE="none"
+HOSTAPD_PROCESS_PATH=""
 
 declare -a MQTT_ARGS=()
 declare -A PREV_INTERFACE=()
@@ -289,42 +296,134 @@ read_watchdog_status() {
     return 0
 }
 
+hostapd_is_running() {
+    local proc_path=""
+    local proc_name=""
+
+    HOSTAPD_PID_ALIVE="missing"
+    HOSTAPD_DETECTION_SOURCE="none"
+    HOSTAPD_PROCESS_PATH=""
+
+    if [ -n "$AP_HOSTAPD_PID" ]; then
+        if kill -0 "$AP_HOSTAPD_PID" 2>/dev/null; then
+            HOSTAPD_PID_ALIVE=true
+            HOSTAPD_DETECTION_SOURCE="pid"
+            HOSTAPD_PROCESS_PATH="${PROCFS_ROOT}/${AP_HOSTAPD_PID}/comm"
+            return 0
+        fi
+        HOSTAPD_PID_ALIVE=false
+    fi
+
+    # Also inspect /proc so detection works when the optional PID is unavailable
+    # or stale, without adding a dependency on pgrep or pidof.
+    for proc_path in "${PROCFS_ROOT}"/[0-9]*/comm; do
+        [ -r "$proc_path" ] || continue
+        proc_name=$(cat "$proc_path" 2>/dev/null) || continue
+        if [ "$proc_name" = "hostapd" ]; then
+            HOSTAPD_DETECTION_SOURCE="proc"
+            HOSTAPD_PROCESS_PATH="$proc_path"
+            return 0
+        fi
+    done
+    return 1
+}
+
+diagnostic_compact() {
+    local value="$1"
+    value=${value//$'\r'/}
+    value=${value//$'\n'/ | }
+    if [ -z "$value" ]; then
+        value="<empty>"
+    fi
+    printf '%.600s' "$value"
+}
+
 collect_ap_metrics() {
     local link_state=""
     local ap_info=""
     local stations=""
+    local station_macs=""
     local clients=0
+    local clients_display="unknown"
     local hostapd_running=false
+    local iw_ap=false
+    local link_up=false
+    local ip_rc=0
+    local iw_info_rc=0
+    local stations_rc=0
+    local clients_publish="not_attempted"
+    local active_publish="not_attempted"
+    local diagnostic_cycle=0
 
     AP_ACTIVE="OFF"
-    if [ -n "$AP_HOSTAPD_PID" ] && kill -0 "$AP_HOSTAPD_PID" 2>/dev/null; then
+    if hostapd_is_running; then
         hostapd_running=true
-        link_state=$(ip -o link show "$INTERFACE" 2>/dev/null) || link_state=""
-        ap_info=$(iw dev "$INTERFACE" info 2>/dev/null) || ap_info=""
-        if [[ "$ap_info" == *"type AP"* || "$link_state" == *"LOWER_UP"* ]]; then
-            AP_ACTIVE="ON"
-        fi
+        AP_ACTIVE="ON"
     fi
 
-    # Read stations independently of the AP state heuristic. Associated stations
-    # are also positive proof that the AP is running.
-    if [ "$hostapd_running" = true ]; then
-        if stations=$(iw dev "$INTERFACE" station dump 2>/dev/null); then
-            AP_STATIONS_WARNING_REPORTED=false
-            clients=$(awk '/^Station / { count++ } END { print count + 0 }' <<< "$stations")
-            if [ "$clients" -gt 0 ]; then
-                AP_ACTIVE="ON"
-            fi
-            publish_metric "${MQTT_BASE_TOPIC}/ap/clients" "$clients" || true
-        elif [ "$AP_STATIONS_WARNING_REPORTED" = false ]; then
+    # Collect each signal independently and retain errors for the first few
+    # diagnostic cycles. A missing or stale PID must not hide associated stations.
+    if link_state=$(ip -o link show "$INTERFACE" 2>&1); then
+        ip_rc=0
+    else
+        ip_rc=$?
+    fi
+    if ap_info=$(iw dev "$INTERFACE" info 2>&1); then
+        iw_info_rc=0
+    else
+        iw_info_rc=$?
+    fi
+    if [[ "$ap_info" == *"type AP"* ]]; then
+        iw_ap=true
+    fi
+    if [[ "$link_state" == *"LOWER_UP"* ]]; then
+        link_up=true
+    fi
+    if [ "$iw_ap" = true ] && [ "$link_up" = true ]; then
+        AP_ACTIVE="ON"
+    fi
+
+    if stations=$(iw dev "$INTERFACE" station dump 2>&1); then
+        stations_rc=0
+        AP_STATIONS_WARNING_REPORTED=false
+        clients=$(awk '/^Station / { count++ } END { print count + 0 }' <<< "$stations")
+        clients_display="$clients"
+        station_macs=$(awk '/^Station / { printf "%s%s", separator, $2; separator="," }' <<< "$stations")
+        if [ "$clients" -gt 0 ]; then
+            AP_ACTIVE="ON"
+        fi
+        if publish_metric "${MQTT_BASE_TOPIC}/ap/clients" "$clients"; then
+            clients_publish=true
+        else
+            clients_publish=false
+        fi
+    else
+        stations_rc=$?
+        if [ "$AP_STATIONS_WARNING_REPORTED" = false ]; then
             bashio::log.warning "Unable to read Wi-Fi stations on $INTERFACE; client count will not be updated"
             AP_STATIONS_WARNING_REPORTED=true
         fi
-    else
-        publish_metric "${MQTT_BASE_TOPIC}/ap/clients" "0" || true
     fi
 
-    publish_metric "${MQTT_BASE_TOPIC}/ap/active" "$AP_ACTIVE" || true
+    if publish_metric "${MQTT_BASE_TOPIC}/ap/active" "$AP_ACTIVE"; then
+        active_publish=true
+    else
+        active_publish=false
+    fi
+
+    if [ "$AP_DIAGNOSTICS_REMAINING" -gt 0 ]; then
+        AP_DIAGNOSTICS_CYCLE=$((AP_DIAGNOSTICS_CYCLE + 1))
+        diagnostic_cycle=$AP_DIAGNOSTICS_CYCLE
+        bashio::log.info "AP telemetry diagnostic [$diagnostic_cycle/$AP_DIAGNOSTICS_TOTAL] hostapd: pid=${AP_HOSTAPD_PID:-missing}, pid_alive=$HOSTAPD_PID_ALIVE, detection=$HOSTAPD_DETECTION_SOURCE, process=${HOSTAPD_PROCESS_PATH:-none}, running=$hostapd_running"
+        bashio::log.info "AP telemetry diagnostic [$diagnostic_cycle/$AP_DIAGNOSTICS_TOTAL] interface=$INTERFACE: ip_rc=$ip_rc, link_up=$link_up, iw_info_rc=$iw_info_rc, iw_ap=$iw_ap, ip_output=$(diagnostic_compact "$link_state"), iw_info_output=$(diagnostic_compact "$ap_info")"
+        if [ "$stations_rc" -eq 0 ]; then
+            bashio::log.info "AP telemetry diagnostic [$diagnostic_cycle/$AP_DIAGNOSTICS_TOTAL] stations: iw_rc=0, clients=$clients_display, macs=${station_macs:-none}"
+        else
+            bashio::log.info "AP telemetry diagnostic [$diagnostic_cycle/$AP_DIAGNOSTICS_TOTAL] stations: iw_rc=$stations_rc, clients=$clients_display, error=$(diagnostic_compact "$stations")"
+        fi
+        bashio::log.info "AP telemetry diagnostic [$diagnostic_cycle/$AP_DIAGNOSTICS_TOTAL] result: active=$AP_ACTIVE, clients_publish=$clients_publish, active_publish=$active_publish"
+        AP_DIAGNOSTICS_REMAINING=$((AP_DIAGNOSTICS_REMAINING - 1))
+    fi
 }
 
 read_counter() {
@@ -398,6 +497,7 @@ main() {
 
     load_configuration
     bashio::log.info "MQTT telemetry configuration: interval=${METRICS_INTERVAL}s, AP interface=$INTERFACE, topic=$MQTT_BASE_TOPIC"
+    bashio::log.info "AP telemetry startup: hostapd_pid=${AP_HOSTAPD_PID:-missing}, proc_root=$PROCFS_ROOT, detailed_diagnostic_cycles=$AP_DIAGNOSTICS_TOTAL"
 
     while true; do
         now=$(date +%s)
