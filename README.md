@@ -8,6 +8,7 @@ Use your hass.io host as a WiFi access point, with automatic WAN discovery and I
 - MAC address filtering (allow/deny)
 - Internet routing for clients (Optional)
 - Automatic WAN discovery and recovery without restarting the local access point
+- Full date, time, and timezone on add-on and child process logs, including hostapd and dnsmasq (initial s6-rc messages remain managed by the base image)
 
 ## Installation
 
@@ -77,6 +78,8 @@ Note: use either allow or deny lists for MAC filtering. If using allow, deny wil
 
 ### Device & OS compatibility
 
+The add-on uses the official multi-architecture Home Assistant base image with Alpine 3.24. Only `aarch64` and `amd64` are supported.
+
 New releases will always be tested on the latest Home Assistant OS using Raspberry Pi 3B+ and Pi 4, but existing versions won't be proactively tested when new Home Assistant OS/Supervisor versions are released. If a new HAOS/Supervisor version breaks something, please raise an issue.
 
-This add-on should work with 32 & 64 bit HAOS, and has also been tested on Debian 10 with Home Assistant Supervised.
+This add-on supports 64-bit HAOS on `aarch64` and `amd64`, and has also been tested on Debian 10 with Home Assistant Supervised.

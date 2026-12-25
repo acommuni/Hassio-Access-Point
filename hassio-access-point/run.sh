@@ -4,6 +4,27 @@
 ADDON_NAME="${ADDON_NAME:-Hass.io Access Point Watchdog}"
 INTERNET_WATCHDOG="${INTERNET_WATCHDOG:-/internet-watchdog.sh}"
 AP_ISOLATE="${AP_ISOLATE:-0}"
+LOG_TIMESTAMP_FORMAT="${LOG_TIMESTAMP_FORMAT:-%Y-%m-%d %H:%M:%S %Z}"
+
+# Timestamp output from this script and all child processes. Normalize bashio
+# timestamps instead of adding a second prefix. The base image's initial s6-rc
+# messages are emitted before this script starts and cannot be captured here.
+timestamp_stream() {
+    local line timestamp level message
+
+    while IFS= read -r line || [ -n "$line" ]; do
+        printf -v timestamp "%(${LOG_TIMESTAMP_FORMAT})T" -1
+        if [[ "$line" =~ ^\[[0-9]{2}:[0-9]{2}:[0-9]{2}\]\ ([A-Z]+):\ (.*)$ ]]; then
+            level="${BASH_REMATCH[1]}"
+            message="${BASH_REMATCH[2]}"
+            printf '[%s] %s: %s\n' "$timestamp" "$level" "$message"
+        else
+            printf '[%s] %s\n' "$timestamp" "$line"
+        fi
+    done
+}
+
+exec > >(timestamp_stream) 2>&1
 
 # SIGTERM-handler this funciton will be executed when the container receives the SIGTERM signal (when stopping)
 term_handler(){

@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.4.9] - 2026-12-25
+
+### Added
+- Timestamp all add-on script and child process output, including hostapd, dnsmasq, and the Internet watchdog
+- Normalize existing bashio timestamps to include the full date and timezone without duplicating prefixes
+
+### Changed
+- Upgrade the official Home Assistant base images from Alpine 3.21 to 3.24 for `aarch64` and `amd64`
+
+### Removed
+- Drop support for the unmaintained `armhf`, `armv7`, and `i386` base images
+
 ## [0.5.4.8] - 2026-12-25
 
 ### Added
