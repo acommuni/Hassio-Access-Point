@@ -18,6 +18,7 @@ MQTT_DISCOVERY_PREFIX="${MQTT_DISCOVERY_PREFIX:-}"
 MQTT_BASE_TOPIC="${MQTT_BASE_TOPIC:-hassio-access-point-watchdog}"
 MQTT_PUBLISH_TIMEOUT="${MQTT_PUBLISH_TIMEOUT:-10}"
 WATCHDOG_STATUS_FILE="${WATCHDOG_STATUS_FILE:-/data/watchdog-status.json}"
+DNSMASQ_CONFIG_FILE="${DNSMASQ_CONFIG_FILE:-/dnsmasq.conf}"
 SYSFS_NET_ROOT="${SYSFS_NET_ROOT:-/sys/class/net}"
 PROCFS_ROOT="${PROCFS_ROOT:-/proc}"
 
@@ -337,12 +338,13 @@ hostapd_is_running() {
 
 diagnostic_compact() {
     local value="$1"
+    local limit="${2:-600}"
     value=${value//$'\r'/}
     value=${value//$'\n'/ | }
     if [ -z "$value" ]; then
         value="<empty>"
     fi
-    printf '%.600s' "$value"
+    printf '%.*s' "$limit" "$value"
 }
 
 get_neighbor_ip_mappings() {
@@ -368,12 +370,51 @@ get_neighbor_ip_mappings() {
     return 0
 }
 
+get_dhcp_reservation_mappings() {
+    local line=""
+    local value=""
+    local field=""
+    local mac=""
+    local ip=""
+    local -a fields=()
+
+    # run.sh writes static dhcp-host=MAC,IP reservations to this file. They
+    # provide a useful fallback when a client has not yet populated ip neigh.
+    [ -r "$DNSMASQ_CONFIG_FILE" ] || return 0
+
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        case "$line" in
+            dhcp-host=*) value="${line#dhcp-host=}" ;;
+            *) continue ;;
+        esac
+
+        mac=""
+        ip=""
+        IFS=',' read -r -a fields <<< "$value"
+        for field in "${fields[@]}"; do
+            field="${field#"${field%%[![:space:]]*}"}"
+            field="${field%"${field##*[![:space:]]}"}"
+            if [[ "$field" =~ ^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$ ]]; then
+                mac=$(printf '%s' "$field" | tr '[:upper:]' '[:lower:]')
+            elif [ -z "$ip" ] && [[ "$field" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+                ip="$field"
+            fi
+        done
+        if [ -n "$mac" ] && [ -n "$ip" ]; then
+            printf '%s;%s\n' "$mac" "$ip"
+        fi
+    done < "$DNSMASQ_CONFIG_FILE"
+    return 0
+}
+
 collect_ap_metrics() {
     local link_state=""
     local ap_info=""
     local stations=""
     local station_macs=""
     local neighbor_mappings=""
+    local reservation_mappings=""
     local clients_attributes=""
     local clients=0
     local clients_display="unknown"
@@ -425,27 +466,56 @@ collect_ap_metrics() {
             AP_ACTIVE="ON"
         fi
         neighbor_mappings=$(get_neighbor_ip_mappings)
+        reservation_mappings=$(get_dhcp_reservation_mappings)
         clients_attributes=$(jq -n \
             --argjson count "$clients" \
             --arg macs "$station_macs" \
-            --arg neighbors "$neighbor_mappings" '
+            --arg neighbors "$neighbor_mappings" \
+            --arg reservations "$reservation_mappings" '
+            def unique_preserve:
+                reduce .[] as $item ([]; if index($item) == null then . + [$item] else . end);
+            def mappings:
+                reduce (split("\n")[] | select(length > 0) | split(";")) as $entry
+                    ({}; .[$entry[0]] = ((.[$entry[0]] // []) + [$entry[1]]));
+            def ordered_ips:
+                unique_preserve
+                | . as $addresses
+                | ($addresses | map(select(contains(":") | not)))
+                    + ($addresses | map(select(contains(":"))));
             ($macs | split(",") | map(select(length > 0))) as $mac_addresses
-            | (reduce ($neighbors | split("\n")[] | select(length > 0) | split(";")) as $entry
-                ({}; .[$entry[0]] = ((.[$entry[0]] // []) + [$entry[1]]))) as $ips_by_mac
+            | ($neighbors | mappings) as $neighbor_ips
+            | ($reservations | mappings) as $reservation_ips
             | {
                 count: $count,
                 mac_addresses: $mac_addresses,
                 clients: [$mac_addresses[] | . as $mac
                     | ($mac | ascii_downcase) as $normalized_mac
-                    | ($ips_by_mac[$normalized_mac] // []) as $addresses
-                    | ($addresses | sort_by(contains(":"))) as $ordered_addresses
+                    | ($neighbor_ips[$normalized_mac] // []) as $neighbor_addresses
+                    | ($reservation_ips[$normalized_mac] // []) as $reservation_addresses
+                    | ($neighbor_addresses | ordered_ips) as $ordered_neighbor_addresses
+                    | ($reservation_addresses | ordered_ips) as $ordered_reservation_addresses
+                    | (($ordered_neighbor_addresses + $ordered_reservation_addresses) | unique_preserve) as $ordered_addresses
+                    | (
+                        if ($ordered_neighbor_addresses | length) > 0 then $ordered_neighbor_addresses[0]
+                        elif ($ordered_reservation_addresses | length) > 0 then $ordered_reservation_addresses[0]
+                        else null
+                        end
+                    ) as $primary_ip
                     | {
                         mac: $mac,
-                        ip: ($ordered_addresses[0] // null),
-                        ip_addresses: $ordered_addresses
+                        ip: $primary_ip,
+                        ip_addresses: $ordered_addresses,
+                        ip_source: (
+                            if ($ordered_neighbor_addresses | length) > 0 then "neighbor"
+                            elif ($ordered_reservation_addresses | length) > 0 then "dhcp_reservation"
+                            else "unknown"
+                            end
+                        )
                     }
                 ]
             }')
+        # Publish an empty attribute list as well, so disconnected clients do
+        # not remain visible after the numeric state returns to zero.
         if publish_metric "${MQTT_BASE_TOPIC}/ap/clients" "$clients" && \
             publish_metric "${MQTT_BASE_TOPIC}/ap/clients/attributes" "$clients_attributes"; then
             clients_publish=true
@@ -473,6 +543,8 @@ collect_ap_metrics() {
         bashio::log.info "AP telemetry diagnostic [$diagnostic_cycle/$AP_DIAGNOSTICS_TOTAL] interface=$INTERFACE: ip_rc=$ip_rc, link_up=$link_up, iw_info_rc=$iw_info_rc, iw_ap=$iw_ap, ip_output=$(diagnostic_compact "$link_state"), iw_info_output=$(diagnostic_compact "$ap_info")"
         if [ "$stations_rc" -eq 0 ]; then
             bashio::log.info "AP telemetry diagnostic [$diagnostic_cycle/$AP_DIAGNOSTICS_TOTAL] stations: iw_rc=0, clients=$clients_display, macs=${station_macs:-none}"
+            bashio::log.info "AP telemetry diagnostic [$diagnostic_cycle/$AP_DIAGNOSTICS_TOTAL] addresses: neighbors=$(diagnostic_compact "$neighbor_mappings"), reservations=$(diagnostic_compact "$reservation_mappings")"
+            bashio::log.info "AP telemetry diagnostic [$diagnostic_cycle/$AP_DIAGNOSTICS_TOTAL] attributes=$(diagnostic_compact "$clients_attributes" 2000)"
         else
             bashio::log.info "AP telemetry diagnostic [$diagnostic_cycle/$AP_DIAGNOSTICS_TOTAL] stations: iw_rc=$stations_rc, clients=$clients_display, error=$(diagnostic_compact "$stations")"
         fi

@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.5.6] - 2026-12-25
+
+### Fixed
+- Clear connected-client attributes when the client count returns to zero instead of leaving stale MAC addresses visible
+- Resolve missing client IP addresses from static `dhcp-host=MAC,IP` reservations in `/dnsmasq.conf` when the neighbor table has no entry, while keeping observed neighbor addresses authoritative
+- Log neighbor mappings, DHCP reservations, and the published client JSON during the four diagnostic cycles
+
+### Added
+- Report `ip_source` as `neighbor`, `dhcp_reservation`, or `unknown` for each connected client
+- Document how to inspect client attributes in Home Assistant and display them with a Markdown card
+
 ## [0.5.5.5] - 2026-12-25
 
 ### Added

@@ -107,7 +107,23 @@ The following entities are created under the **Hass.io Access Point Watchdog** d
 | `WAN download` / `WAN upload` | WAN received/transmitted throughput in `kbit/s` |
 | `Wi-Fi AP download` / `Wi-Fi AP upload` | AP transmitted/received throughput in `kbit/s`, from the clients' perspective |
 
-The `Connected Wi-Fi clients` sensor also exposes `mac_addresses` and `clients` attributes. Each entry in `clients` contains `mac`, `ip`, and `ip_addresses`. IP resolution is passive, using the neighbor table on the AP interface: IPv4 is preferred for `ip`, all known addresses are retained in `ip_addresses`, and an unknown address is represented by `null` or an empty list. No ping or network scan is performed.
+The `Connected Wi-Fi clients` sensor also exposes `mac_addresses` and `clients` attributes. Each entry in `clients` contains `mac`, `ip`, `ip_addresses`, and `ip_source`. IP resolution is passive, using the neighbor table on the AP interface, with static `dhcp-host=MAC,IP` reservations from `/dnsmasq.conf` as a fallback. Observed neighbor addresses take precedence over reservations, IPv4 is preferred within each source, and all known addresses are retained in `ip_addresses`. `ip_source` is `neighbor`, `dhcp_reservation`, or `unknown`; an unknown address is represented by `null` and an empty list. No ping or network scan is performed. An empty client list is published when the count returns to zero so stale clients are cleared.
+
+Attributes are not displayed as rows by a standard Entities card. To inspect them, open **Developer tools > States**, select `sensor.connected_wi_fi_clients`, and look under **Attributes**. A Markdown card can display the list directly:
+
+```yaml
+type: markdown
+content: |
+  {% set clients = state_attr('sensor.connected_wi_fi_clients', 'clients') or [] %}
+  {% if clients | length == 0 %}
+  No client connected.
+  {% else %}
+  {% for client in clients %}
+  - `{{ client.mac }}` : {{ client.ip or 'IP unknown' }}
+  {% endfor %}
+  {% endif %}
+title: Connected Wi-Fi clients
+```
 
 Throughput is calculated from the interface byte counters between two samples, so the first rate appears after two telemetry intervals. Counter resets and WAN interface changes start a new baseline. Sensor states expire after three missed telemetry intervals. Discovery and availability messages are retained, but measurement payloads are not.
 
